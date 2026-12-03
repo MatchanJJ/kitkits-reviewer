@@ -96,6 +96,7 @@ kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;paddi
 .qcard h2{font-size:clamp(20px,3vw,26px);font-weight:700;line-height:1.3;margin:8px 0 18px}
 .qin{width:100%;font-size:18px;padding:13px 14px;border-radius:12px;border:1.5px solid var(--line);background:var(--bg);color:var(--ink);min-height:50px}
 .qin.ok{border-color:var(--grn)}.qin.bad{border-color:var(--red)}
+.shake{animation:shk .35s}@keyframes shk{25%{transform:translateX(-6px)}50%{transform:translateX(5px)}75%{transform:translateX(-3px)}}
 .fb{margin-top:14px;padding:14px 16px;border-radius:12px;display:none}
 .fb.ok{display:block;background:color-mix(in srgb,var(--grn) 13%,transparent)}
 .fb.bad{display:block;background:color-mix(in srgb,var(--red) 11%,transparent)}
@@ -109,7 +110,7 @@ kbd{border:1px solid var(--line);border-bottom-width:2px;border-radius:5px;paddi
   <div class="bar"><i id="qBar"></i></div>
   <div class="meta"><span id="qPos"></span><span id="qScore"></span></div>
   <div id="qBox"></div>
-  <p class="keys">Type the term, then <kbd>Enter</kbd> to check and <kbd>Enter</kbd> again for the next one. Small typos are accepted.</p>
+  <p class="keys">Type the term and press <kbd>Enter</kbd> to check. Wrong answers can be retried as many times as you like; “I don't know” shows the answer. Small typos are accepted.</p>
 </section>
 
 <style>
@@ -387,40 +388,53 @@ $("#cReset").onclick=e=>{if(e.target.dataset.sure){known.clear();learning.clear(
 const norm=s=>s.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g,"").replace(/[’']/g,"").replace(/[–—]/g,"-").replace(/\bto\b/g,"-").replace(/[^a-z0-9.\- ]/g," ").replace(/\s*-\s*/g,"-").replace(/\s+/g," ").trim().replace(/^(the|an|a) /,"");
 const lev=(a,b)=>{const m=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){let p=m[0];m[0]=i;for(let j=1;j<=b.length;j++){const t=m[j];m[j]=Math.min(m[j]+1,m[j-1]+1,p+(a[i-1]===b[j-1]?0:1));p=t}}return m[b.length]};
 const check=(inp,acc)=>{const x=norm(inp);if(!x)return false;return acc.some(a=>{const y=norm(a);if(x===y||x.replace(/[ -]/g,"")===y.replace(/[ -]/g,""))return true;if(/\d/.test(y))return false;const tol=y.length>=9?2:y.length>=5?1:0;return lev(x,y)<=tol})};
-let qs=[],qi=0,right=0,missed=[],answered=false;
-function startQuiz(list){qs=list||shuffle(QUIZ.filter(q=>topic==="all"||q[0]===topic));qi=0;right=0;missed=[];answered=false;drawQ()}
+let qs=[],qi=0,right=0,first=0,missed=[],slow=[],answered=false,tries=0;
+function startQuiz(list){qs=list||shuffle(QUIZ.filter(q=>topic==="all"||q[0]===topic));qi=0;right=0;first=0;missed=[];slow=[];answered=false;drawQ()}
+const ansOf=q=>q[3]||q[2][0];
+const altsOf=q=>q[2].length>1&&!q[3]?`<div class="why">Also accepted: ${esc(q[2].slice(1).join(", "))}</div>`:"";
+const setScore=()=>{$("#qScore").textContent=`${right} correct · ${first} on first try`};
 function drawQ(){
-  const box=$("#qBox");
-  $("#qScore").textContent=`${right} correct`;
+  const box=$("#qBox");setScore();
   if(qi>=qs.length){
-    const pct=qs.length?Math.round(right/qs.length*100):0;
+    const pct=qs.length?Math.round(right/qs.length*100):0,redo=missed.concat(slow.map(x=>x[0]));
     $("#qPos").textContent=`${qs.length} / ${qs.length}`;$("#qBar").style.width="100%";
-    box.innerHTML=`<div class="done"><p class="pen" style="font-size:28px;margin:0">${pct>=85?"Ready for finals!":pct>=60?"Almost there":"Keep going, you've got this"}</p><div class="score">${right}/${qs.length}</div><p>${pct}% correct</p>
-    <div class="row" style="justify-content:center">${missed.length?`<button class="btn pri" id="qRetry">Retry the ${missed.length} missed</button>`:""}<button class="btn${missed.length?"":" pri"}" id="qNew">New shuffled round</button></div>
-    ${missed.length?`<ul class="miss">${missed.map(q=>`<li>${esc(q[1])}<br><span>${esc(q[3]||q[2][0])}</span></li>`).join("")}</ul>`:""}</div>`;
-    if(missed.length)$("#qRetry").onclick=()=>startQuiz(shuffle(missed));
+    box.innerHTML=`<div class="done"><p class="pen" style="font-size:28px;margin:0">${pct>=85?"Ready for finals!":pct>=60?"Almost there":"Keep going, you've got this"}</p><div class="score">${right}/${qs.length}</div><p>${pct}% answered · ${first} on the first try</p>
+    <div class="row" style="justify-content:center">${redo.length?`<button class="btn pri" id="qRetry">Practice the ${redo.length} tricky ones</button>`:""}<button class="btn${redo.length?"":" pri"}" id="qNew">New shuffled round</button></div>
+    ${missed.length?`<h3 style="margin-top:22px">Gave up (${missed.length})</h3><ul class="miss">${missed.map(q=>`<li>${esc(q[1])}<br><span>${esc(ansOf(q))}</span></li>`).join("")}</ul>`:""}
+    ${slow.length?`<h3 style="margin-top:22px">Took a few tries (${slow.length})</h3><ul class="miss">${slow.map(([q,n])=>`<li>${esc(q[1])}<br><span>${esc(ansOf(q))}</span> <small style="color:var(--mute)">· ${n} tries</small></li>`).join("")}</ul>`:""}</div>`;
+    if(redo.length)$("#qRetry").onclick=()=>startQuiz(shuffle(redo));
     $("#qNew").onclick=()=>startQuiz();return}
-  const q=qs[qi];answered=false;
+  const q=qs[qi];answered=false;tries=0;
   $("#qPos").textContent=`Question ${qi+1} of ${qs.length}`;$("#qBar").style.width=(qi/qs.length*100)+"%";
   box.innerHTML=`<form class="qcard" id="qf" autocomplete="off"><span class="tag">${esc(T[q[0]])}</span><h2>${esc(q[1])}</h2>
    <label for="qa" class="tag">Your answer</label><input class="qin" id="qa" autocapitalize="off" spellcheck="false" enterkeyhint="go">
    <div class="fb" id="fb" aria-live="polite"></div>
    <div class="row" style="margin-top:14px"><button class="btn pri grow" id="qGo">Check</button><button type="button" class="btn" id="qSkip">I don't know</button></div></form>`;
   const inp=$("#qa");setTimeout(()=>inp.focus({preventScroll:true}),30);
-  $("#qf").onsubmit=e=>{e.preventDefault();answered?next():grade(inp.value)};
-  $("#qSkip").onclick=()=>answered?null:grade("");
+  inp.oninput=()=>inp.classList.remove("bad");
+  $("#qf").onsubmit=e=>{e.preventDefault();answered?next():attempt(inp.value)};
+  $("#qSkip").onclick=()=>{if(!answered)reveal(false)};
 }
-function grade(v){
-  const q=qs[qi],ok=check(v,q[2]),fb=$("#fb"),inp=$("#qa");answered=true;inp.readOnly=true;
-  inp.classList.add(ok?"ok":"bad");
-  if(ok)right++;else missed.push(q);
-  const ans=q[3]||q[2][0],alts=q[2].length>1&&!q[3]?`<div class="why">Also accepted: ${esc(q[2].slice(1).join(", "))}</div>`:"";
+function attempt(v){
+  const q=qs[qi],fb=$("#fb"),inp=$("#qa");
+  if(!v.trim()){inp.focus();return}
+  tries++;
+  if(check(v,q[2])){reveal(true);return}
+  inp.classList.remove("bad","shake");void inp.offsetWidth;inp.classList.add("bad","shake");
+  fb.className="fb bad";
+  fb.innerHTML=`<b style="color:var(--red)">Not quite. Try again.</b>Attempt ${tries}. Edit your answer and press Check, or tap “I don't know” to see the answer.<button type="button" class="btn sm" id="qOver" style="margin-top:10px;display:block">My answer is right, count it</button>`;
+  $("#qOver").onclick=()=>reveal(true);
+  inp.select();
+}
+function reveal(ok){
+  const q=qs[qi],fb=$("#fb"),inp=$("#qa");answered=true;inp.readOnly=true;
+  inp.classList.remove("bad","shake");inp.classList.add(ok?"ok":"bad");
+  if(ok){right++;if(tries<=1)first++;else slow.push([q,tries])}else missed.push(q);
   fb.className="fb "+(ok?"ok":"bad");
-  fb.innerHTML=ok?`<b style="color:var(--grn)">Correct!</b>${esc(ans)}${alts}`:`<b style="color:var(--red)">${v.trim()?"Not quite.":"Answer:"}</b>${esc(ans)}${alts}${v.trim()?`<button type="button" class="btn sm" id="qOver" style="margin-top:10px;display:block">I was right, count it</button>`:""}`;
+  fb.innerHTML=ok?`<b style="color:var(--grn)">${tries<=1?"Correct!":`Correct on try ${tries}!`}</b>${esc(ansOf(q))}${altsOf(q)}`:`<b style="color:var(--red)">The answer is:</b>${esc(ansOf(q))}${altsOf(q)}`;
+  $("#qSkip").remove();
   $("#qGo").textContent=qi+1<qs.length?"Next question":"See results";
-  $("#qScore").textContent=`${right} correct`;
-  const ov=$("#qOver");if(ov)ov.onclick=()=>{right++;missed.pop();ov.remove();fb.className="fb ok";$("#qScore").textContent=`${right} correct`};
-  $("#qGo").focus({preventScroll:true});
+  setScore();$("#qGo").focus({preventScroll:true});
 }
 function next(){qi++;drawQ()}
 
